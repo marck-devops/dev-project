@@ -12,7 +12,7 @@ concurrency:
 jobs:
   build-and-test:
     # Self-hosted runner registered with the "docke" label
-    runs-on: [self-hosted, docke]
+    runs-on: [self-hosted, docker]
     timeout-minutes: 20
 
     env:
