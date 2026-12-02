@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Order Management</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header>
+    <h1>Order Management</h1>
+    <span id="health" class="badge">checking…</span>
+  </header>
+
+  <main>
+    <section class="panel">
+      <h2>Products</h2>
+      <table>
+        <thead><tr><th>SKU</th><th>Product</th><th class="num">Price</th><th class="num">Stock</th><th>Qty</th><th></th></tr></thead>
+        <tbody id="products"></tbody>
+      </table>
+    </section>
+
+    <section class="panel">
+      <h2>Place order</h2>
+      <table>
+        <thead><tr><th>Product</th><th class="num">Qty</th><th class="num">Line total</th><th></th></tr></thead>
+        <tbody id="cart"><tr><td colspan="4" class="muted">Cart is empty</td></tr></tbody>
+        <tfoot><tr><th colspan="2">Total</th><th class="num" id="cart-total">$0.00</th><th></th></tr></tfoot>
+      </table>
+      <form id="order-form">
+        <label>Customer name <input name="customer_name" required maxlength="120"></label>
+        <label>Email <input name="customer_email" type="email" required maxlength="254"></label>
+        <button type="submit" id="submit">Place order</button>
+      </form>
+      <p id="message" role="status"></p>
+    </section>
+
+    <section class="panel wide">
+      <div class="row">
+        <h2>Orders</h2>
+        <label>Filter
+          <select id="status-filter">
+            <option value="">all</option>
+            <option>pending</option><option>processing</option><option>shipped</option>
+            <option>delivered</option><option>cancelled</option>
+          </select>
+        </label>
+      </div>
+      <table>
+        <thead><tr><th>#</th><th>Customer</th><th class="num">Items</th><th class="num">Total</th><th>Status</th><th>Placed</th><th>Actions</th></tr></thead>
+        <tbody id="orders"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
