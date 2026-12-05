@@ -1,0 +1,41 @@
+name: Teardown
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "CI run ID to tear down (leave empty to tear down all CI stacks)"
+        required: false
+        default: ""
+
+jobs:
+  teardown:
+    runs-on: [self-hosted, docker]
+    timeout-minutes: 10
+
+    env:
+      # Only needed to satisfy the ${POSTGRES_PASSWORD:?} check in compose
+      POSTGRES_PASSWORD: unused-for-teardown
+      RUN_ID: ${{ inputs.run_id }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Tear down
+        run: |
+          if [ -n "$RUN_ID" ]; then
+            projects="order-mgmt-ci-${RUN_ID}"
+          else
+            projects=$(docker compose ls --all --quiet --filter name=order-mgmt-ci-)
+          fi
+
+          if [ -z "$projects" ]; then
+            echo "No CI stacks found."
+            exit 0
+          fi
+
+          for p in $projects; do
+            echo "Tearing down $p"
+            docker compose -p "$p" down -v --remove-orphans
+          done
