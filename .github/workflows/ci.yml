@@ -20,6 +20,9 @@ jobs:
       POSTGRES_DB: orders
       POSTGRES_USER: orders_app
       FRONTEND_PORT: "18081"
+      # Images are named <dockerhub-user>/order-mgmt-<service>:<run number>
+      IMAGE_PREFIX: ${{ vars.DOCKERHUB_USERNAME }}/order-mgmt
+      IMAGE_TAG: ${{ github.run_number }}
 
     steps:
       - name: Checkout
@@ -40,6 +43,15 @@ jobs:
         run: |
           curl -fsS "http://localhost:${FRONTEND_PORT}/" > /dev/null
           curl -fsS "http://localhost:${FRONTEND_PORT}/api/health"
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push images
+        run: docker compose push
 
       - name: Show logs on failure
         if: failure()
