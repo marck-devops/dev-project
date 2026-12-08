@@ -44,7 +44,7 @@ jobs:
           # Wait for the server to compute the quality gate and fail
           # this step if it does not pass
           args: >
-            -Dsonar.organization=${{ vars.SONAR_ORGANIZATION }}
+            -Dsonar.organization=marck-devops
             -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY || 'order-mgmt' }}
             -Dsonar.scanner.javaOpts=-Xmx1g
             -Dsonar.qualitygate.wait=true
