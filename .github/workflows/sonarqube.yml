@@ -1,0 +1,51 @@
+name: SonarQube
+
+# Runs a SonarQube analysis on every pull request into dev. Nothing is
+# merged: the PR's own commit is analysed, and the job fails when the
+# quality gate fails, so the result shows up as a check on the PR.
+on:
+  pull_request:
+    branches:
+      - dev
+    types: [opened, synchronize, reopened]
+
+concurrency:
+  group: sonar-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  sonarqube:
+    name: SonarQube quality gate
+    runs-on: [self-hosted, docker]
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout PR head
+        uses: actions/checkout@v4
+        with:
+          # Analyse the PR branch itself, not GitHub's test merge commit
+          ref: ${{ github.event.pull_request.head.sha }}
+          # Full history so SonarQube can work out new code and blame info
+          fetch-depth: 0
+
+      - name: SonarQube scan and quality gate
+        uses: SonarSource/sonarqube-scan-action@v5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+          # Cap the scanner's memory so the runner's OOM killer doesn't
+          # kill it (exit code 137)
+          SONAR_SCANNER_JAVA_OPTS: -Xmx512m
+        with:
+          # Wait for the server to compute the quality gate and fail
+          # this step if it does not pass
+          args: >
+            -Dsonar.organization=marck-devops
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY || 'order-mgmt' }}
+            -Dsonar.scanner.javaOpts=-Xmx1g
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=300
