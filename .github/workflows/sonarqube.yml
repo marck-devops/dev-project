@@ -38,12 +38,10 @@ jobs:
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
-          # Cap the scanner's memory so the runner's OOM killer doesn't
-          # kill it (exit code 137)
-          SONAR_SCANNER_JAVA_OPTS: -Xmx512m
         with:
-          # Wait for the server to compute the quality gate and fail
-          # this step if it does not pass
+          # javaOpts caps the scanner's memory so the runner's OOM killer
+          # doesn't kill it (exit code 137). qualitygate.wait makes this
+          # step wait for the quality gate and fail if it does not pass.
           args: >
             -Dsonar.organization=marck-devops
             -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY || 'marck-devops_dev-project' }}
