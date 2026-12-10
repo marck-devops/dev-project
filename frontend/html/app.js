@@ -184,7 +184,7 @@ async function loadGallery() {
 
 $("status-filter").addEventListener("change", loadOrders);
 
-loadHealth();
+loadHealth().catch(() => {});
 loadProducts().catch((e) => showMessage(e.message, false));
 loadOrders().catch(() => {});
-loadGallery();
+loadGallery().catch(() => {});
