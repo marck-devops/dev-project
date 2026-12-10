@@ -46,7 +46,7 @@ jobs:
           # this step if it does not pass
           args: >
             -Dsonar.organization=marck-devops
-            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY || 'order-mgmt' }}
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY || 'marck-devops_dev-project' }}
             -Dsonar.scanner.javaOpts=-Xmx1g
             -Dsonar.qualitygate.wait=true
             -Dsonar.qualitygate.timeout=300

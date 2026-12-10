@@ -36,6 +36,21 @@ jobs:
       - name: Build images
         run: docker compose build --pull
 
+      # Earlier runs leave their stacks running (each under its own
+      # order-mgmt-ci-<run id> project), holding FRONTEND_PORT. Remove them
+      # first, same as the Teardown workflow does.
+      - name: Bring down previous CI stacks
+        run: |
+          projects=$(docker compose ls --all --quiet --filter name=order-mgmt-ci-)
+          if [ -z "$projects" ]; then
+            echo "No previous CI stacks found."
+            exit 0
+          fi
+          for p in $projects; do
+            echo "Tearing down $p"
+            docker compose -p "$p" down -v --remove-orphans
+          done
+
       - name: Start stack
         run: docker compose up -d --wait --wait-timeout 120
 
