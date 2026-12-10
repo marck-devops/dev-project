@@ -155,8 +155,36 @@ async function changeStatus(id, status) {
   }
 }
 
+// ---------- images (served by nginx from the VM's /opt/images) ----------
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|avif|bmp|ico)$/i;
+
+async function loadGallery() {
+  const gallery = $("gallery");
+  try {
+    const res = await fetch("/images/");
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const entries = await res.json();
+    const images = entries.filter((e) => e.type === "file" && IMAGE_EXT.test(e.name));
+    gallery.replaceChildren();
+    if (images.length === 0) {
+      gallery.append(el("p", { className: "muted" }, "No images found in /opt/images"));
+      return;
+    }
+    for (const img of images) {
+      const src = `/images/${encodeURIComponent(img.name)}`;
+      gallery.append(el("figure", {},
+        el("a", { href: src, target: "_blank", rel: "noopener" },
+          el("img", { src, alt: img.name, loading: "lazy" })),
+        el("figcaption", {}, img.name)));
+    }
+  } catch (err) {
+    gallery.replaceChildren(el("p", { className: "muted" }, `Could not load images (${err.message})`));
+  }
+}
+
 $("status-filter").addEventListener("change", loadOrders);
 
 loadHealth();
 loadProducts().catch((e) => showMessage(e.message, false));
 loadOrders().catch(() => {});
+loadGallery();
