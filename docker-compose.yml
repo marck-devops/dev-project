@@ -6,6 +6,9 @@ services:
     image: ${IMAGE_PREFIX:-order-mgmt}-frontend:${IMAGE_TAG:-latest}
     ports:
       - "${FRONTEND_PORT:-8081}:80"
+    volumes:
+      # Images stored on the VM, served read-only at /images/
+      - ${IMAGES_DIR:-/opt/images}:/usr/share/nginx/images:ro
     depends_on:
       backend:
         condition: service_healthy
