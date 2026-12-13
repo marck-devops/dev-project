@@ -1,8 +1,9 @@
 name: SonarQube
 
-# Runs a SonarQube analysis on every pull request into dev. Nothing is
-# merged: the PR's own commit is analysed, and the job fails when the
-# quality gate fails, so the result shows up as a check on the PR.
+# Runs a SonarQube analysis on every pull request into dev. The PR's own
+# commit is analysed, and the job fails when the quality gate fails, so the
+# result shows up as a check on the PR. When the quality gate passes, the
+# PR is merged into dev automatically.
 on:
   pull_request:
     branches:
@@ -33,19 +34,51 @@ jobs:
           fetch-depth: 0
 
       - name: SonarQube scan and quality gate
-        uses: SonarSource/sonarqube-scan-action@v5
+        uses: SonarSource/sonarqube-scan-action@v6
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
-          # Cap the scanner's memory so the runner's OOM killer doesn't
-          # kill it (exit code 137)
-          SONAR_SCANNER_JAVA_OPTS: -Xmx512m
         with:
-          # Wait for the server to compute the quality gate and fail
-          # this step if it does not pass
+          # javaOpts caps the scanner's memory so the runner's OOM killer
+          # doesn't kill it (exit code 137). qualitygate.wait makes this
+          # step wait for the quality gate and fail if it does not pass.
           args: >
             -Dsonar.organization=marck-devops
-            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY || 'order-mgmt' }}
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY || 'marck-devops_dev-project' }}
             -Dsonar.scanner.javaOpts=-Xmx1g
             -Dsonar.qualitygate.wait=true
             -Dsonar.qualitygate.timeout=300
+
+  auto-merge:
+    name: Merge PR into dev
+    needs: sonarqube
+    # Only after the quality gate passed; skip drafts and PRs from forks
+    if: >
+      needs.sonarqube.result == 'success' &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, docker]
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Merge pull request
+        env:
+          # A merge made with the default GITHUB_TOKEN does not trigger other
+          # workflows, so CI (on push to dev) would not run. Set a MERGE_TOKEN
+          # secret (PAT with contents + pull-requests write) to have CI run.
+          GH_TOKEN: ${{ secrets.MERGE_TOKEN || github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO: ${{ github.repository }}
+          API_URL: ${{ github.api_url }}
+        run: |
+          # "sha" makes GitHub refuse the merge if new commits were pushed
+          # after the commit SonarQube analysed
+          curl --fail-with-body -sS -X PUT \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$API_URL/repos/$REPO/pulls/$PR_NUMBER/merge" \
+            -d "{\"merge_method\":\"merge\",\"sha\":\"$HEAD_SHA\"}"
