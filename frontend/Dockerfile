@@ -1,6 +1,9 @@
-FROM nginx:1.27-alpine
+# 1.30 is the current stable nginx line (1.27 is end-of-life)
+FROM nginx:1.30-alpine
 
-RUN rm /etc/nginx/conf.d/default.conf
+# Pick up OS security fixes newer than the base image
+RUN apk upgrade --no-cache \
+ && rm /etc/nginx/conf.d/default.conf
 COPY nginx.conf /etc/nginx/conf.d/app.conf
 COPY html/ /usr/share/nginx/html/
 

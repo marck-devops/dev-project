@@ -91,7 +91,15 @@ jobs:
           status=0
           for svc in frontend backend db; do
             image="${IMAGE_PREFIX}-${svc}:${IMAGE_TAG}"
+            extra=""
+            # db/Dockerfile overwrites the base image's gosu (old Go build)
+            # with su-exec. Trivy still reports the copy in the base layer,
+            # which is not in the final filesystem, so skip that path.
+            if [ "$svc" = db ]; then
+              extra="--skip-files usr/local/bin/gosu"
+            fi
             echo "::group::Trivy scan of $image"
+            # shellcheck disable=SC2086
             docker run --rm \
               -v /var/run/docker.sock:/var/run/docker.sock \
               -v trivy-cache:/root/.cache/trivy \
@@ -101,6 +109,7 @@ jobs:
                 --ignore-unfixed \
                 --exit-code 1 \
                 --no-progress \
+                $extra \
                 "$image" || status=1
             echo "::endgroup::"
           done
