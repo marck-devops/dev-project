@@ -1,5 +1,12 @@
 name: CI
 
+# On every push to dev:
+#   1. sonarqube-gate  - the pushed commit must come from a PR whose
+#                        "SonarQube quality gate" check passed (sonarqube.yml)
+#   2. build-and-scan  - build the images, scan them with Trivy, and push
+#                        them to Docker Hub only if the scan passes
+#   3. deploy-dev      - deploy the scanned images to the dev environment
+# Each job runs only if the one before it succeeded.
 on:
   push:
     branches:
@@ -9,20 +16,129 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+
+env:
+  # Images are named <dockerhub-user>/order-mgmt-<service>:<run number>
+  IMAGE_PREFIX: ${{ vars.DOCKERHUB_USERNAME }}/order-mgmt
+  IMAGE_TAG: ${{ github.run_number }}
+
 jobs:
-  build-and-test:
-    # Self-hosted runner registered with the "docke" label
+  sonarqube-gate:
+    name: SonarQube quality gate passed
     runs-on: [self-hosted, docker]
-    timeout-minutes: 20
+    timeout-minutes: 5
+
+    steps:
+      # The push to dev is the merge made by sonarqube.yml's auto-merge job.
+      # Find the PR behind this commit and require that the SonarQube check
+      # on the PR's head commit (the one that was analysed) succeeded.
+      # A direct push to dev, with no PR, fails here and is not deployed.
+      - name: Check SonarQube result for this commit
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const sha = context.sha;
+
+            const { data: prs } = await github.rest.repos.listPullRequestsAssociatedWithCommit({
+              owner, repo, commit_sha: sha,
+            });
+            const pr = prs.find(p => p.base.ref === 'dev' && p.merged_at);
+            if (!pr) {
+              core.setFailed(`No merged PR into dev found for ${sha}; it did not go through SonarQube.`);
+              return;
+            }
+
+            const headSha = pr.head.sha;
+            const { data } = await github.rest.checks.listForRef({
+              owner, repo, ref: headSha, check_name: 'SonarQube quality gate',
+            });
+            const passed = data.check_runs.some(r => r.conclusion === 'success');
+            if (!passed) {
+              core.setFailed(`SonarQube quality gate did not pass for PR #${pr.number} (${headSha}).`);
+              return;
+            }
+            core.info(`SonarQube quality gate passed for PR #${pr.number} (${headSha}).`);
+
+  build-and-scan:
+    name: Build and Trivy scan
+    needs: sonarqube-gate
+    runs-on: [self-hosted, docker]
+    timeout-minutes: 30
+
+    env:
+      # Only needed to satisfy the ${POSTGRES_PASSWORD:?} check in compose
+      POSTGRES_PASSWORD: unused-for-build
+      # Pinned Trivy release, run from its official image
+      TRIVY_VERSION: "0.76.2"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build images
+        run: docker compose build --pull
+
+      # Fails the job on any fixable HIGH or CRITICAL vulnerability, so
+      # nothing is pushed or deployed. The vulnerability DB is cached in a
+      # Docker volume on the runner between runs.
+      - name: Trivy image scan
+        run: |
+          status=0
+          for svc in frontend backend db; do
+            image="${IMAGE_PREFIX}-${svc}:${IMAGE_TAG}"
+            extra=""
+            # db/Dockerfile overwrites the base image's gosu (old Go build)
+            # with su-exec. Trivy still reports the copy in the base layer,
+            # which is not in the final filesystem, so skip that path.
+            if [ "$svc" = db ]; then
+              extra="--skip-files usr/local/bin/gosu"
+            fi
+            echo "::group::Trivy scan of $image"
+            # shellcheck disable=SC2086
+            docker run --rm \
+              -v /var/run/docker.sock:/var/run/docker.sock \
+              -v trivy-cache:/root/.cache/trivy \
+              "aquasec/trivy:${TRIVY_VERSION}" image \
+                --scanners vuln \
+                --severity HIGH,CRITICAL \
+                --ignore-unfixed \
+                --exit-code 1 \
+                --no-progress \
+                $extra \
+                "$image" || status=1
+            echo "::endgroup::"
+          done
+          if [ "$status" -ne 0 ]; then
+            echo "::error::Trivy found HIGH/CRITICAL vulnerabilities; images will not be pushed or deployed."
+          fi
+          exit "$status"
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push images
+        run: docker compose push
+
+  deploy-dev:
+    name: Deploy to dev
+    needs: build-and-scan
+    runs-on: [self-hosted, docker]
+    timeout-minutes: 15
+    environment: dev
 
     env:
       COMPOSE_PROJECT_NAME: order-mgmt-ci-${{ github.run_id }}
       POSTGRES_DB: orders
       POSTGRES_USER: orders_app
       FRONTEND_PORT: "18081"
-      # Images are named <dockerhub-user>/order-mgmt-<service>:<run number>
-      IMAGE_PREFIX: ${{ vars.DOCKERHUB_USERNAME }}/order-mgmt
-      IMAGE_TAG: ${{ github.run_number }}
 
     steps:
       - name: Checkout
@@ -33,25 +149,38 @@ jobs:
           # Throwaway password for the ephemeral CI stack
           echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" >> "$GITHUB_ENV"
 
-      - name: Build images
-        run: docker compose build --pull
-
-      - name: Start stack
-        run: docker compose up -d --wait --wait-timeout 120
-
-      - name: Smoke test
-        run: |
-          curl -fsS "http://localhost:${FRONTEND_PORT}/" > /dev/null
-          curl -fsS "http://localhost:${FRONTEND_PORT}/api/health"
-
       - name: Log in to Docker Hub
         uses: docker/login-action@v3
         with:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Push images
-        run: docker compose push
+      # Deploy exactly the images that were scanned and pushed
+      - name: Pull scanned images
+        run: docker compose pull
+
+      # Earlier runs leave their stacks running (each under its own
+      # order-mgmt-ci-<run id> project), holding FRONTEND_PORT. Remove them
+      # first, same as the Teardown workflow does.
+      - name: Bring down previous CI stacks
+        run: |
+          projects=$(docker compose ls --all --quiet --filter name=order-mgmt-ci-)
+          if [ -z "$projects" ]; then
+            echo "No previous CI stacks found."
+            exit 0
+          fi
+          for p in $projects; do
+            echo "Tearing down $p"
+            docker compose -p "$p" down -v --remove-orphans
+          done
+
+      - name: Start stack
+        run: docker compose up -d --no-build --wait --wait-timeout 120
+
+      - name: Smoke test
+        run: |
+          curl -fsS "http://localhost:${FRONTEND_PORT}/" > /dev/null
+          curl -fsS "http://localhost:${FRONTEND_PORT}/api/health"
 
       - name: Show logs on failure
         if: failure()
